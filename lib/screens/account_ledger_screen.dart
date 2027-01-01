@@ -567,7 +567,7 @@ class _AccountLedgerScreenState extends State<AccountLedgerScreen> {
                             'PAYROLL_${actionMode}_${DateTime.now().year}_M${month}_E${emp.id}',
                         moduleKey: 'employees',
                         accountId: drift.Value(emp.id),
-                        entryType: const drift.Value('PAYROLL'),
+                        entryType: 'PAYROLL',
                         currencyCode: drift.Value(
                           _currencyCode == 'ALL' ? 'LOCAL' : _currencyCode,
                         ),
