@@ -26,11 +26,10 @@ jobs:
           channel: 'stable'
           cache: true
 
-      - name: Ensure Android platform files exist
+      - name: Regenerate clean Android project
         run: |
-          if [ ! -f "android/gradlew" ]; then
-            flutter create --platforms=android --org com.riyad --project-name clothing_erp .
-          fi
+          rm -rf android
+          flutter create --platforms=android --org com.riyad --project-name clothing_erp .
 
       - name: Install dependencies
         run: flutter pub get
