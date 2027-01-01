@@ -86,7 +86,7 @@ class VoucherAndInvoiceSheets {
                     LedgerEntriesCompanion.insert(
                       idempotencyKey: 'VCH_${now.microsecondsSinceEpoch}',
                       moduleKey: moduleKey,
-                      entryType: const drift.Value('VOUCHER'),
+                      entryType: 'VOUCHER',
                       currencyCode: drift.Value(currency),
                       title: titleCtrl.text.trim().isEmpty ? 'سند محاسبي' : titleCtrl.text.trim(),
                       side: side,
@@ -218,7 +218,7 @@ class VoucherAndInvoiceSheets {
                               LedgerEntriesCompanion.insert(
                                 idempotencyKey: '${batchKey}_$i',
                                 moduleKey: 'general_journal',
-                                entryType: const drift.Value('JOURNAL_MULTI'),
+                                entryType: 'JOURNAL_MULTI',
                                 currencyCode: drift.Value(currency),
                                 title: r.titleCtrl.text.trim().isEmpty ? 'سطر قيد ${i + 1}' : r.titleCtrl.text.trim(),
                                 side: r.side,
@@ -446,7 +446,7 @@ class VoucherAndInvoiceSheets {
                         accountingEntry: LedgerEntriesCompanion.insert(
                           idempotencyKey: 'INV_${kind}_$docNum',
                           moduleKey: kind == 'SALE' ? 'sales' : 'purchases',
-                          entryType: drift.Value('INVOICE_$kind'),
+                          entryType: 'INVOICE_$kind',
                           subBucket: drift.Value('${paymentMode}_$kind'),
                           currencyCode: drift.Value(currency),
                           title: 'فاتورة #$docNum ($paperSize)',
@@ -461,7 +461,7 @@ class VoucherAndInvoiceSheets {
                         accountingEntry: LedgerEntriesCompanion.insert(
                           idempotencyKey: 'QUOTE_$docNum',
                           moduleKey: 'quotes',
-                          entryType: const drift.Value('QUOTE'),
+                          entryType: 'QUOTE',
                           currencyCode: drift.Value(currency),
                           title: 'عرض/طلبية #$docNum',
                           side: 'DEBIT',
@@ -539,7 +539,7 @@ class VoucherAndInvoiceSheets {
                   LedgerEntriesCompanion.insert(
                     idempotencyKey: '${key}_MAIN',
                     moduleKey: 'customers',
-                    entryType: const drift.Value('REMIT_OUT'),
+                    entryType: 'REMIT_OUT',
                     currencyCode: drift.Value(currency),
                     title: 'حوالة: ${senderCtrl.text.trim()} -> ${receiverCtrl.text.trim()}',
                     side: 'DEBIT',
@@ -556,7 +556,7 @@ class VoucherAndInvoiceSheets {
                     LedgerEntriesCompanion.insert(
                       idempotencyKey: '${key}_FEE',
                       moduleKey: 'cash_banks',
-                      entryType: const drift.Value('REMIT_FEE'),
+                      entryType: 'REMIT_FEE',
                       subBucket: const drift.Value('REMIT_FEE'),
                       currencyCode: drift.Value(currency),
                       title: 'عمولة حوالة (${companyCtrl.text.trim()})',
@@ -648,7 +648,7 @@ class VoucherAndInvoiceSheets {
                     idempotencyKey: '${key}_OUT',
                     moduleKey: 'cash_banks',
                     subBucket: const drift.Value('CASH'),
-                    entryType: const drift.Value('FX'),
+                    entryType: 'FX',
                     currencyCode: drift.Value(fromCur),
                     exchangeRateDecimal: drift.Value(rate.toString()),
                     title: 'صرف عملة من $fromCur إلى $toCur',
@@ -660,7 +660,7 @@ class VoucherAndInvoiceSheets {
                     idempotencyKey: '${key}_IN',
                     moduleKey: 'cash_banks',
                     subBucket: const drift.Value('CASH'),
-                    entryType: const drift.Value('FX'),
+                    entryType: 'FX',
                     currencyCode: drift.Value(toCur),
                     exchangeRateDecimal: drift.Value(rate.toString()),
                     title: 'مقابل صرف عملة $fromCur',
