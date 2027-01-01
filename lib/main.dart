@@ -1,14 +1,18 @@
 import 'package:decimal/decimal.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_localizations/flutter_localizations.dart';
+import 'database/app_database.dart';
+import 'screens/module_records_screen.dart';
 
 void main() {
   WidgetsFlutterBinding.ensureInitialized();
-  runApp(const ClothingErpApp());
+  final db = AppDatabase();
+  runApp(ClothingErpApp(db: db));
 }
 
 class ClothingErpApp extends StatelessWidget {
-  const ClothingErpApp({super.key});
+  final AppDatabase db;
+  const ClothingErpApp({super.key, required this.db});
 
   @override
   Widget build(BuildContext context) {
@@ -26,43 +30,41 @@ class ClothingErpApp extends StatelessWidget {
         colorScheme: ColorScheme.fromSeed(seedColor: const Color(0xFF1B4F72)),
         useMaterial3: true,
       ),
-      home: const HomeDashboardScreen(),
+      home: HomeDashboardScreen(db: db),
     );
   }
 }
 
 class HomeDashboardScreen extends StatelessWidget {
-  const HomeDashboardScreen({super.key});
+  final AppDatabase db;
+  const HomeDashboardScreen({super.key, required this.db});
 
-  static final List<_SetupModule> _modules = [
-    const _SetupModule('العملات وأسعار الصرف', 'محلية، دولار، سعودي، سعر الصرف', Icons.currency_exchange),
-    const _SetupModule('المخازن والمعارض', 'تعريف المخازن وربط الفروع', Icons.warehouse),
-    const _SetupModule('الصناديق النقدية', 'الصندوق الرئيسي وصناديق الورديات', Icons.point_of_sale),
-    const _SetupModule('البنوك والصرافون', 'حسابات بنكية، محافظ، وشبكات حوالات', Icons.account_balance),
-    const _SetupModule('العملاء', 'قطاعي، جملة، حدود ائتمانية', Icons.people),
-    const _SetupModule('الموردون', 'محليون ومستوردون، أرصدة وفواتير', Icons.local_shipping),
-    const _SetupModule('الموظفون والعقود', 'راتب ثابت، عمولة، هجين، دوام جزئي', Icons.badge),
-    const _SetupModule('دليل الأصناف', 'المجموعات، المقاسات، الألوان، الباركود', Icons.checkroom),
-    const _SetupModule('نقاط البيع (POS)', 'ربط المعرض والصندوق والطباعة', Icons.storefront),
+  static const List<_SetupModule> _modules = [
+    _SetupModule('currencies', 'العملات وأسعار الصرف', 'محلية، دولار، سعودي، سعر الصرف', Icons.currency_exchange),
+    _SetupModule('warehouses', 'المخازن والمعارض', 'تعريف المخازن وربط الفروع', Icons.warehouse),
+    _SetupModule('cashboxes', 'الصناديق النقدية', 'الصندوق الرئيسي وصناديق الورديات', Icons.point_of_sale),
+    _SetupModule('banks_exchangers', 'البنوك والصرافون', 'حسابات بنكية، محافظ، وشبكات حوالات', Icons.account_balance),
+    _SetupModule('customers', 'العملاء', 'قطاعي، جملة، حدود ائتمانية', Icons.people),
+    _SetupModule('suppliers', 'الموردون', 'محليون ومستوردون، أرصدة وفواتير', Icons.local_shipping),
+    _SetupModule('employees_contracts', 'الموظفون والعقود', 'راتب ثابت، عمولة، هجين، دوام جزئي', Icons.badge),
+    _SetupModule('products', 'دليل الأصناف', 'المجموعات، المقاسات، الألوان، الباركود', Icons.checkroom),
+    _SetupModule('pos_terminals', 'نقاط البيع (POS)', 'ربط المعرض والصندوق والطباعة', Icons.storefront),
   ];
 
   @override
   Widget build(BuildContext context) {
     final sampleRate = Decimal.parse('1.00');
-
     return Directionality(
       textDirection: TextDirection.rtl,
       child: Scaffold(
-        appBar: AppBar(
-          title: const Text('نظام الملابس الجاهزة — التهيئة المباشرة'),
-        ),
+        appBar: AppBar(title: const Text('نظام الملابس الجاهزة — التهيئة المباشرة')),
         body: ListView(
           padding: const EdgeInsets.all(16),
           children: [
             Card(
               child: ListTile(
                 leading: const Icon(Icons.verified_user),
-                title: const Text('قاعدة عمل بدون معالج بداية'),
+                title: const Text('قاعدة بيانات Drift مفعّلة'),
                 subtitle: Text('دقة مالية Decimal مفعّلة (معامل الأساس: $sampleRate)'),
               ),
             ),
@@ -76,8 +78,15 @@ class HomeDashboardScreen extends StatelessWidget {
                   subtitle: Text(m.subtitle),
                   trailing: const Icon(Icons.chevron_left),
                   onTap: () {
-                    ScaffoldMessenger.of(context).showSnackBar(
-                      SnackBar(content: Text('شاشة ${m.title} جاهزة للربط بقاعدة Drift')),
+                    Navigator.push(
+                      context,
+                      MaterialPageRoute(
+                        builder: (_) => ModuleRecordsScreen(
+                          db: db,
+                          moduleKey: m.key,
+                          title: m.title,
+                        ),
+                      ),
                     );
                   },
                 ),
@@ -91,9 +100,9 @@ class HomeDashboardScreen extends StatelessWidget {
 }
 
 class _SetupModule {
+  final String key;
   final String title;
   final String subtitle;
   final IconData icon;
-
-  const _SetupModule(this.title, this.subtitle, this.icon);
+  const _SetupModule(this.key, this.title, this.subtitle, this.icon);
 }
