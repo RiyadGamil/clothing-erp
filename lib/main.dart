@@ -2,8 +2,6 @@ import 'dart:io';
 
 import 'package:drift/drift.dart' as drift;
 import 'package:flutter/material.dart';
-import 'package:path/path.dart' as p;
-import 'package:path_provider/path_provider.dart';
 
 import 'database/app_database.dart';
 import 'screens/account_ledger_screen.dart';
@@ -146,7 +144,7 @@ class _DashboardHomeScreenState extends State<DashboardHomeScreen> {
                         decoration: BoxDecoration(
                           color: Colors.white,
                           borderRadius: BorderRadius.circular(12),
-                          border: Border.all(color: a.color.withValues(alpha: 0.35)),
+                          border: Border.all(color: a.color.withOpacity(0.35)),
                         ),
                         child: Column(
                           mainAxisAlignment: MainAxisAlignment.center,
@@ -198,7 +196,7 @@ class _DashboardHomeScreenState extends State<DashboardHomeScreen> {
                           children: [
                             CircleAvatar(
                               radius: 26,
-                              backgroundColor: m.color.withValues(alpha: 0.16),
+                              backgroundColor: m.color.withOpacity(0.16),
                               child: Icon(m.icon, color: m.color, size: 30),
                             ),
                             const SizedBox(height: 10),
