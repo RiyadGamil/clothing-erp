@@ -192,7 +192,7 @@ class VoucherAndInvoiceSheets {
                         label: const Text('إضافة سطر'),
                       ),
                       const Divider(),
-                      Text('عليه: ${sumDebit.toStringAsFixed(2)} | له: ${sumCredit.toStringAsFixed(2)}'),
+                      Text('عليه: ${sumDebit.toStringAsFixed(2)} \vert{} له: ${sumCredit.toStringAsFixed(2)}'),
                       Text(
                         balanced ? 'القيد متوازن' : 'القيد غير متوازن (يجب تساوي الطرفين)',
                         style: TextStyle(color: balanced ? Colors.green : Colors.red, fontSize: 12),
@@ -274,11 +274,12 @@ class VoucherAndInvoiceSheets {
 
             final gross = qty * price;
             final hundred = Decimal.fromInt(100);
-            final discount = (gross * discPct) / hundred;
+            final discount = ((gross * discPct) / hundred).toDecimal(scaleOnInfinitePrecision: 6);
             final afterDisc = gross - discount;
-            final tax = (afterDisc * taxPct) / hundred;
-            final net = (afterDisc + tax + shipping).toDecimal(scaleOnInfinitePrecision: 6);
-            final profit = ((price - cost) * qty - discount).toDecimal(scaleOnInfinitePrecision: 6);
+            final tax = ((afterDisc * taxPct) / hundred).toDecimal(scaleOnInfinitePrecision: 6);
+            final net = afterDisc + tax + shipping;
+            final profit = (price - cost) * qty - discount;
+
             return AlertDialog(
               title: Text(documentType == 'QUOTE'
                   ? 'عروض / طلبيات'
@@ -407,7 +408,7 @@ class VoucherAndInvoiceSheets {
                       ],
                     ),
                     const SizedBox(height: 8),
-                    Text('الإجمالي: ${gross.toStringAsFixed(2)} | صافي الفاتورة: ${net.toStringAsFixed(2)}'),
+                    Text('الإجمالي: ${gross.toStringAsFixed(2)} \vert{} صافي الفاتورة: ${net.toStringAsFixed(2)}'),
                     Text('الربح التقديري: ${profit.toStringAsFixed(2)}',
                         style: const TextStyle(fontWeight: FontWeight.bold, color: Colors.green)),
                   ],
@@ -436,251 +437,4 @@ class VoucherAndInvoiceSheets {
                       paidAmountDecimal: drift.Value(
                         (Decimal.tryParse(paidCtrl.text.trim()) ?? Decimal.zero).toString(),
                       ),
-                      currencyCode: drift.Value(currency),
-                      createdAt: now.toIso8601String(),
-                    );
-                    if (documentType == 'INVOICE') {
-                      await db.saveInvoiceTransaction(
-                        lines: [line],
-                        accountingEntry: LedgerEntriesCompanion.insert(
-                          idempotencyKey: 'INV_${kind}_$docNum',
-                          moduleKey: kind == 'SALE' ? 'sales' : 'purchases',
-                          entryType: 'INVOICE_$kind',
-                          subBucket: drift.Value('${paymentMode}_$kind'),
-                          currencyCode: drift.Value(currency),
-                          title: 'فاتورة #$docNum ($paperSize)',
-                          side: kind == 'SALE' ? 'CREDIT' : 'DEBIT',
-                          amountDecimal: net.toString(),
-                          createdAt: now.toIso8601String(),
-                        ),
-                      );
-                    } else {
-                      await db.saveInvoiceTransaction(
-                        lines: [line],
-                        accountingEntry: LedgerEntriesCompanion.insert(
-                          idempotencyKey: 'QUOTE_$docNum',
-                          moduleKey: 'quotes',
-                          entryType: 'QUOTE',
-                          currencyCode: drift.Value(currency),
-                          title: 'عرض/طلبية #$docNum',
-                          side: 'DEBIT',
-                          amountDecimal: net.toString(),
-                          createdAt: now.toIso8601String(),
-                        ),
-                      );
-                    }
-                    if (ctx.mounted) Navigator.pop(ctx);
-                  },
-                  child: const Text('حفظ'),
-                ),
-              ],
-            );
-          },
-        ),
-      ),
-    );
-  }
-
-  static Future<void> openRemittanceDialog(BuildContext context, AppDatabase db) async {
-    final senderCtrl = TextEditingController();
-    final receiverCtrl = TextEditingController();
-    final amountCtrl = TextEditingController();
-    final feeCtrl = TextEditingController(text: '0.00');
-    final companyCtrl = TextEditingController();
-    String currency = 'LOCAL';
-
-    await showDialog(
-      context: context,
-      builder: (ctx) => Directionality(
-        textDirection: TextDirection.rtl,
-        child: AlertDialog(
-          title: const Text('حوالة جديدة'),
-          content: SingleChildScrollView(
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                TextField(controller: senderCtrl, decoration: const InputDecoration(labelText: 'المرسل')),
-                TextField(controller: receiverCtrl, decoration: const InputDecoration(labelText: 'المستلم')),
-                TextField(controller: companyCtrl, decoration: const InputDecoration(labelText: 'شركة الصرافة')),
-                TextField(
-                  controller: amountCtrl,
-                  keyboardType: const TextInputType.numberWithOptions(decimal: true),
-                  decoration: const InputDecoration(labelText: 'مبلغ الحوالة'),
-                ),
-                TextField(
-                  controller: feeCtrl,
-                  keyboardType: const TextInputType.numberWithOptions(decimal: true),
-                  decoration: const InputDecoration(labelText: 'العمولة'),
-                ),
-                DropdownButtonFormField<String>(
-                  value: currency,
-                  decoration: const InputDecoration(labelText: 'العملة'),
-                  items: const [
-                    DropdownMenuItem(value: 'LOCAL', child: Text('عملة محلية')),
-                    DropdownMenuItem(value: 'SAR', child: Text('ريال سعودي')),
-                    DropdownMenuItem(value: 'USD', child: Text('دولار')),
-                  ],
-                  onChanged: (v) => currency = v ?? 'LOCAL',
-                ),
-              ],
-            ),
-          ),
-          actions: [
-            TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('إغلاق')),
-            ElevatedButton(
-              onPressed: () async {
-                final amt = Decimal.tryParse(amountCtrl.text.trim()) ?? Decimal.zero;
-                final fee = Decimal.tryParse(feeCtrl.text.trim()) ?? Decimal.zero;
-                if (amt <= Decimal.zero) return;
-                final now = DateTime.now();
-                final key = 'REMIT_${now.microsecondsSinceEpoch}';
-                final lines = <LedgerEntriesCompanion>[
-                  LedgerEntriesCompanion.insert(
-                    idempotencyKey: '${key}_MAIN',
-                    moduleKey: 'customers',
-                    entryType: 'REMIT_OUT',
-                    currencyCode: drift.Value(currency),
-                    title: 'حوالة: ${senderCtrl.text.trim()} -> ${receiverCtrl.text.trim()}',
-                    side: 'DEBIT',
-                    amountDecimal: amt.toString(),
-                    feeDecimal: drift.Value(fee.toString()),
-                    partySender: drift.Value(senderCtrl.text.trim()),
-                    partyReceiver: drift.Value(receiverCtrl.text.trim()),
-                    transferCompany: drift.Value(companyCtrl.text.trim()),
-                    createdAt: now.toIso8601String(),
-                  ),
-                ];
-                if (fee > Decimal.zero) {
-                  lines.add(
-                    LedgerEntriesCompanion.insert(
-                      idempotencyKey: '${key}_FEE',
-                      moduleKey: 'cash_banks',
-                      entryType: 'REMIT_FEE',
-                      subBucket: const drift.Value('REMIT_FEE'),
-                      currencyCode: drift.Value(currency),
-                      title: 'عمولة حوالة (${companyCtrl.text.trim()})',
-                      side: 'CREDIT',
-                      amountDecimal: fee.toString(),
-                      createdAt: now.toIso8601String(),
-                    ),
-                  );
-                }
-                await db.insertMultiJournalLines(lines);
-                if (ctx.mounted) Navigator.pop(ctx);
-              },
-              child: const Text('حفظ'),
-            ),
-          ],
-        ),
-      ),
-    );
-  }
-
-  static Future<void> openFxExchangeDialog(BuildContext context, AppDatabase db) async {
-    final amountCtrl = TextEditingController();
-    final rateCtrl = TextEditingController(text: '1.00');
-    String fromCur = 'SAR';
-    String toCur = 'LOCAL';
-
-    await showDialog(
-      context: context,
-      builder: (ctx) => Directionality(
-        textDirection: TextDirection.rtl,
-        child: AlertDialog(
-          title: const Text('صرف عملات'),
-          content: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Row(
-                children: [
-                  Expanded(
-                    child: DropdownButtonFormField<String>(
-                      value: fromCur,
-                      decoration: const InputDecoration(labelText: 'من'),
-                      items: const [
-                        DropdownMenuItem(value: 'LOCAL', child: Text('عملة محلية')),
-                        DropdownMenuItem(value: 'SAR', child: Text('ريال سعودي')),
-                        DropdownMenuItem(value: 'USD', child: Text('دولار')),
-                      ],
-                      onChanged: (v) => fromCur = v ?? 'SAR',
-                    ),
-                  ),
-                  const SizedBox(width: 8),
-                  Expanded(
-                    child: DropdownButtonFormField<String>(
-                      value: toCur,
-                      decoration: const InputDecoration(labelText: 'إلى'),
-                      items: const [
-                        DropdownMenuItem(value: 'LOCAL', child: Text('عملة محلية')),
-                        DropdownMenuItem(value: 'SAR', child: Text('ريال سعودي')),
-                        DropdownMenuItem(value: 'USD', child: Text('دولار')),
-                      ],
-                      onChanged: (v) => toCur = v ?? 'LOCAL',
-                    ),
-                  ),
-                ],
-              ),
-              TextField(
-                controller: amountCtrl,
-                keyboardType: const TextInputType.numberWithOptions(decimal: true),
-                decoration: const InputDecoration(labelText: 'المبلغ'),
-              ),
-              TextField(
-                controller: rateCtrl,
-                keyboardType: const TextInputType.numberWithOptions(decimal: true),
-                decoration: const InputDecoration(labelText: 'سعر الصرف'),
-              ),
-            ],
-          ),
-          actions: [
-            TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('إغلاق')),
-            ElevatedButton(
-              onPressed: () async {
-                final amt = Decimal.tryParse(amountCtrl.text.trim()) ?? Decimal.zero;
-                final rate = Decimal.tryParse(rateCtrl.text.trim()) ?? Decimal.one;
-                if (amt <= Decimal.zero) return;
-                final now = DateTime.now();
-                final key = 'FX_${now.microsecondsSinceEpoch}';
-                final converted = amt * rate;
-                await db.insertMultiJournalLines([
-                  LedgerEntriesCompanion.insert(
-                    idempotencyKey: '${key}_OUT',
-                    moduleKey: 'cash_banks',
-                    subBucket: const drift.Value('CASH'),
-                    entryType: 'FX',
-                    currencyCode: drift.Value(fromCur),
-                    exchangeRateDecimal: drift.Value(rate.toString()),
-                    title: 'صرف عملة من $fromCur إلى $toCur',
-                    side: 'DEBIT',
-                    amountDecimal: amt.toString(),
-                    createdAt: now.toIso8601String(),
-                  ),
-                  LedgerEntriesCompanion.insert(
-                    idempotencyKey: '${key}_IN',
-                    moduleKey: 'cash_banks',
-                    subBucket: const drift.Value('CASH'),
-                    entryType: 'FX',
-                    currencyCode: drift.Value(toCur),
-                    exchangeRateDecimal: drift.Value(rate.toString()),
-                    title: 'مقابل صرف عملة $fromCur',
-                    side: 'CREDIT',
-                    amountDecimal: converted.toString(),
-                    createdAt: now.toIso8601String(),
-                  ),
-                ]);
-                if (ctx.mounted) Navigator.pop(ctx);
-              },
-              child: const Text('حفظ'),
-            ),
-          ],
-        ),
-      ),
-    );
-  }
-}
-
-class _JournalRowInput {
-  final titleCtrl = TextEditingController();
-  final amountCtrl = TextEditingController();
-  String side = 'DEBIT';
-}
+                      currencyCode: drift
