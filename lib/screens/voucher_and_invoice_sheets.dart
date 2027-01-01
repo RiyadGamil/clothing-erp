@@ -277,9 +277,8 @@ class VoucherAndInvoiceSheets {
             final discount = (gross * discPct) / hundred;
             final afterDisc = gross - discount;
             final tax = (afterDisc * taxPct) / hundred;
-            final net = afterDisc + tax + shipping;
-            final profit = (price - cost) * qty - discount;
-
+            final net = (afterDisc + tax + shipping).toDecimal(scaleOnInfinitePrecision: 6);
+            final profit = ((price - cost) * qty - discount).toDecimal(scaleOnInfinitePrecision: 6);
             return AlertDialog(
               title: Text(documentType == 'QUOTE'
                   ? 'عروض / طلبيات'
