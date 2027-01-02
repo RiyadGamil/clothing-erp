@@ -26,16 +26,16 @@ jobs:
           channel: 'stable'
           cache: true
 
-      - name: Regenerate clean Android project
-        run: |
-          rm -rf android
-          flutter create --platforms=android --org com.riyad --project-name clothing_erp .
-
       - name: Install dependencies
         run: flutter pub get
 
       - name: Generate Drift database code
-        run: dart run build_runner build --delete-conflicting-outputs
+        run: |
+          dart run build_runner build --delete-conflicting-outputs
+          ls -la lib/database/app_database.g.dart
+
+      - name: Analyze project
+        run: flutter analyze
 
       - name: Build release APK
         run: flutter build apk --release
