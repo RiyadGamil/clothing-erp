@@ -340,7 +340,22 @@ class AppDatabase extends _$AppDatabase {
 
     await transaction(() async {
       for (final c in currencyRates) {
-        await into(currencies).insertOnConflictUpdate(c);
+        final code = c.code.value.trim().toUpperCase();
+        final existing = await (select(currencies)
+              ..where((t) => t.code.equals(code)))
+            .getSingleOrNull();
+        if (existing != null) {
+          await (update(currencies)..where((t) => t.id.equals(existing.id))).write(
+            CurrenciesCompanion(
+              name: c.name.present ? c.name : Value(existing.name),
+              symbol: c.symbol.present ? c.symbol : Value(existing.symbol),
+              rateDecimal: c.rateDecimal.present ? c.rateDecimal : Value(existing.rateDecimal),
+              isDefault: c.isDefault.present ? c.isDefault : Value(existing.isDefault),
+            ),
+          );
+        } else {
+          await into(currencies).insert(c);
+        }
       }
       await setDefaultFunctionalCurrency(funcCode);
 
@@ -622,8 +637,17 @@ class AppDatabase extends _$AppDatabase {
 
   Stream<List<Currency>> watchCurrencies() => select(currencies).watch();
 
-  Future<int> insertCurrency(CurrenciesCompanion entry) =>
-      into(currencies).insertOnConflictUpdate(entry);
+  Future<int> insertCurrency(CurrenciesCompanion entry) async {
+    final code = entry.code.value.trim().toUpperCase();
+    final existing = await (select(currencies)
+          ..where((t) => t.code.equals(code)))
+        .getSingleOrNull();
+    if (existing != null) {
+      await (update(currencies)..where((t) => t.id.equals(existing.id))).write(entry);
+      return existing.id;
+    }
+    return into(currencies).insert(entry);
+  }
 
   Stream<List<Warehouse>> watchWarehouses() =>
       (select(warehouses)..where((t) => t.isActive.equals(true))).watch();
@@ -815,7 +839,7 @@ class AppDatabase extends _$AppDatabase {
       if (code.isNotEmpty) {
         final acc = await (select(chartAccounts)..where((t) => t.code.equals(code))).getSingleOrNull();
         if (acc != null && acc.isGroup) {
-          throw StateError('لا يجوز الترحيل المباشر على الحساب التجميعي ($code - ${acc.nameAr})');
+          throw StateError('لا يجوز الترحيل المباشر على الحساب التجميعي ($code -${acc.nameAr})');
         }
       }
       final amt = Decimal.tryParse(l.amountDecimal.value) ?? Decimal.zero;
@@ -857,199 +881,4 @@ class AppDatabase extends _$AppDatabase {
   }
 
   Stream<List<InvoiceLine>> watchInvoiceLines({String? documentType}) {
-    final q = select(invoiceLines)..where((t) => t.isVoided.equals(false));
-    if (documentType != null) q.where((t) => t.documentType.equals(documentType));
-    q.orderBy([(t) => OrderingTerm.desc(t.createdAt)]);
-    return q.watch();
-  }
-
-  Future<Decimal> getItemCurrentStock(int itemId, {int? warehouseId}) async {
-    if (warehouseId != null) {
-      final row = await (select(itemWarehouseStocks)
-            ..where((t) => t.itemId.equals(itemId) & t.warehouseId.equals(warehouseId)))
-          .getSingleOrNull();
-      if (row != null) return Decimal.tryParse(row.qtyDecimal) ?? Decimal.zero;
-    }
-    final movs = await (select(stockMovements)
-          ..where((t) => t.itemId.equals(itemId) & t.isVoided.equals(false)))
-        .get();
-    if (movs.isNotEmpty) {
-      var qty = Decimal.zero;
-      for (final m in movs) {
-        if (warehouseId != null && m.warehouseId != warehouseId) continue;
-        qty += Decimal.tryParse(m.qtyDeltaDecimal) ?? Decimal.zero;
-      }
-      return qty;
-    }
-    final item = await (select(items)..where((t) => t.id.equals(itemId))).getSingleOrNull();
-    return warehouseId == null
-        ? (Decimal.tryParse(item?.openingStockDecimal ?? '0') ?? Decimal.zero)
-        : Decimal.zero;
-  }
-
-  Future<void> saveInvoiceTransaction({
-    required List<InvoiceLinesCompanion> lines,
-    required List<LedgerEntriesCompanion> journalEntries,
-    List<StockMovementsCompanion> movements = const [],
-    bool useWeightedAverage = true,
-  }) async {
-    await insertBalancedJournal(journalEntries);
-    await transaction(() async {
-      for (final line in lines) {
-        await into(invoiceLines).insert(line);
-      }
-      for (final mov in movements) {
-        await into(stockMovements).insertOnConflictUpdate(mov);
-        final itemId = mov.itemId.value;
-        final whId = mov.warehouseId.value;
-        final deltaQty = Decimal.tryParse(mov.qtyDeltaDecimal.value) ?? Decimal.zero;
-        final inCost = Decimal.tryParse(mov.unitCostDecimal.value) ?? Decimal.zero;
-
-        final item = await (select(items)..where((t) => t.id.equals(itemId))).getSingleOrNull();
-        Decimal? updatedAvg;
-        if (item != null && useWeightedAverage && mov.movementType.value == 'PURCHASE_IN') {
-          final allQty = await getItemCurrentStock(itemId);
-          final prevQty = (allQty - deltaQty).clampZero();
-          final prevCost = Decimal.tryParse(item.costDecimal) ?? Decimal.zero;
-          final denom = prevQty + deltaQty;
-          if (denom > Decimal.zero) {
-            final avgRational = ((prevQty * prevCost) + (deltaQty * inCost)) / denom;
-            updatedAvg = avgRational.toDecimal(scaleOnInfinitePrecision: 4);
-            await (update(items)..where((t) => t.id.equals(itemId))).write(
-              ItemsCompanion(costDecimal: Value(updatedAvg.toString())),
-            );
-          }
-        }
-        if (whId != null) {
-          await upsertItemWarehouseStock(
-            itemId: itemId,
-            warehouseId: whId,
-            deltaQty: deltaQty,
-            newAvgCost: updatedAvg,
-          );
-        }
-      }
-    });
-  }
-
-  Stream<List<StockMovement>> watchStockMovements({int? itemId}) {
-    final q = select(stockMovements)..where((t) => t.isVoided.equals(false));
-    if (itemId != null) q.where((t) => t.itemId.equals(itemId));
-    q.orderBy([(t) => OrderingTerm.desc(t.createdAt)]);
-    return q.watch();
-  }
-
-  Stream<List<FiscalClosing>> watchFiscalClosings() =>
-      (select(fiscalClosings)..orderBy([(t) => OrderingTerm.desc(t.fiscalYear)])).watch();
-
-  Future<void> closeFiscalYear(int fiscalYear, {String notes = ''}) async {
-    final existing = await (select(fiscalClosings)
-          ..where((t) => t.fiscalYear.equals(fiscalYear)))
-        .getSingleOrNull();
-    if (existing != null) {
-      throw StateError('السنة المالية $fiscalYear مقفلة مسبقاً');
-    }
-    final entries = await (select(ledgerEntries)..where((t) => t.isVoided.equals(false))).get();
-    var revenueCredit = Decimal.zero;
-    var revenueDebit = Decimal.zero;
-    var expenseDebit = Decimal.zero;
-    var expenseCredit = Decimal.zero;
-    for (final e in entries) {
-      final dt = DateTime.tryParse(e.createdAt);
-      if (dt == null || dt.year != fiscalYear) continue;
-      final amt = Decimal.tryParse(e.amountDecimal) ?? Decimal.zero;
-      if (e.moduleKey == 'sales') {
-        if (e.side == 'CREDIT') revenueCredit += amt;
-        if (e.side == 'DEBIT') revenueDebit += amt;
-      } else if (e.moduleKey == 'expenses' || e.moduleKey == 'cogs') {
-        if (e.side == 'DEBIT') expenseDebit += amt;
-        if (e.side == 'CREDIT') expenseCredit += amt;
-      }
-    }
-    final netRevenue = revenueCredit - revenueDebit;
-    final netExpense = expenseDebit - expenseCredit;
-    final netIncome = netRevenue - netExpense;
-    final now = DateTime.now();
-    final key = 'CLOSE_${fiscalYear}_${now.millisecondsSinceEpoch}';
-    final journalLines = <LedgerEntriesCompanion>[];
-    if (netRevenue > Decimal.zero) {
-      journalLines.add(LedgerEntriesCompanion.insert(
-        idempotencyKey: '${key}_REV_DR',
-        moduleKey: 'sales',
-        accountCode: const Value('4111'),
-        entryType: 'YEAR_CLOSE',
-        title: 'إقفال الإيرادات - سنة $fiscalYear',
-        side: 'DEBIT',
-        amountDecimal: netRevenue.toString(),
-        createdAt: now.toIso8601String(),
-      ));
-      journalLines.add(LedgerEntriesCompanion.insert(
-        idempotencyKey: '${key}_REV_CR',
-        moduleKey: 'equity',
-        accountCode: const Value('331'),
-        entryType: 'YEAR_CLOSE',
-        subBucket: const Value('RETAINED_EARNINGS'),
-        title: 'ترحيل الإيرادات للأرباح المحتجزة - سنة $fiscalYear',
-        side: 'CREDIT',
-        amountDecimal: netRevenue.toString(),
-        createdAt: now.toIso8601String(),
-      ));
-    }
-    if (netExpense > Decimal.zero) {
-      journalLines.add(LedgerEntriesCompanion.insert(
-        idempotencyKey: '${key}_EXP_CR',
-        moduleKey: 'expenses',
-        accountCode: const Value('5111'),
-        entryType: 'YEAR_CLOSE',
-        title: 'إقفال المصروفات والتكاليف - سنة $fiscalYear',
-        side: 'CREDIT',
-        amountDecimal: netExpense.toString(),
-        createdAt: now.toIso8601String(),
-      ));
-      journalLines.add(LedgerEntriesCompanion.insert(
-        idempotencyKey: '${key}_EXP_DR',
-        moduleKey: 'equity',
-        accountCode: const Value('331'),
-        entryType: 'YEAR_CLOSE',
-        subBucket: const Value('RETAINED_EARNINGS'),
-        title: 'خصم المصروفات من الأرباح المحتجزة - سنة $fiscalYear',
-        side: 'DEBIT',
-        amountDecimal: netExpense.toString(),
-        createdAt: now.toIso8601String(),
-      ));
-    }
-    if (journalLines.isNotEmpty) await insertBalancedJournal(journalLines);
-    await into(fiscalClosings).insert(
-      FiscalClosingsCompanion.insert(
-        fiscalYear: fiscalYear,
-        closingJournalKey: key,
-        netIncomeDecimal: netIncome.toString(),
-        closedAt: now.toIso8601String(),
-        notes: Value(notes),
-      ),
-    );
-  }
-
-  Stream<List<BackupLog>> watchBackupLogs() =>
-      (select(backupLogs)..orderBy([(t) => OrderingTerm.desc(t.id)])).watch();
-
-  Future<int> insertBackupLog(BackupLogsCompanion entry) => into(backupLogs).insert(entry);
-
-  Stream<AppSetting?> watchSettings() =>
-      (select(appSettings)..where((t) => t.id.equals(1))).watchSingleOrNull();
-
-  Future<void> saveSettings(AppSettingsCompanion entry) =>
-      into(appSettings).insertOnConflictUpdate(entry.copyWith(id: const Value(1)));
-}
-
-extension _DecimalClamp on Decimal {
-  Decimal clampZero() => this < Decimal.zero ? Decimal.zero : this;
-}
-
-LazyDatabase _openConnection() {
-  return LazyDatabase(() async {
-    final dir = await getApplicationDocumentsDirectory();
-    final file = File(p.join(dir.path, 'clothing_erp.sqlite'));
-    return NativeDatabase.createInBackground(file);
-  });
-}
+    final q = select(
