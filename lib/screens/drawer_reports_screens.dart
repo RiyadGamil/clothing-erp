@@ -61,6 +61,7 @@ class AppDrawerMenu extends StatelessWidget {
             _navTile(context, Icons.receipt_long, 'ملخص الفواتير', InvoicesSummaryScreen(db: db)),
             _navTile(context, Icons.account_balance, 'تقرير رأس المال', CapitalReportScreen(db: db)),
             _navTile(context, Icons.assessment, 'قائمة الدخل - الارباح', IncomeStatementScreen(db: db)),
+            _navTile(context, Icons.lock_clock, 'إقفال نهاية السنة', YearEndClosingScreen(db: db)),
             _navTile(context, Icons.account_tree, 'دليل الحسابات', ChartOfAccountsScreen(db: db)),
             _navTile(context, Icons.currency_exchange, 'ملف العملات الاجنبيه', CurrenciesScreen(db: db)),
             _navTile(context, Icons.settings, 'خيارات', SettingsScreen(db: db)),
@@ -188,6 +189,9 @@ class BackupCenter {
     archive.addFile(ArchiveFile('manifest.json', manifestBytes.length, manifestBytes));
 
     final zipBytes = ZipEncoder().encode(archive);
+    if (zipBytes == null) {
+      throw StateError('تعذر ضغط ملف النسخة الاحتياطية');
+    }
     final outFile = File(p.join(backupDir.path, fileName));
     await outFile.writeAsBytes(zipBytes, flush: true);
 
@@ -247,7 +251,7 @@ class BackupCenter {
                         const SizedBox(width: 6),
                         Expanded(
                           child: ChoiceChip(
-                            label: const Text('نسخ في جوجل'),
+                            label: const Text('حزم سحابية محلية'),
                             selected: sourceTab == 'GOOGLE',
                             onSelected: (_) => setLocal(() => sourceTab = 'GOOGLE'),
                           ),
@@ -273,7 +277,9 @@ class BackupCenter {
                                     if (ctx.mounted) {
                                       Navigator.pop(ctx);
                                       ScaffoldMessenger.of(context).showSnackBar(
-                                        const SnackBar(content: Text('تمت استعادة النسخة الاحتياطية — أعد فتح التطبيق')),
+                                        const SnackBar(
+                                          content: Text('تمت استعادة النسخة الاحتياطية — أعد فتح التطبيق بالكامل'),
+                                        ),
                                       );
                                     }
                                   },
@@ -298,7 +304,6 @@ class BackupCenter {
   }
 
   static Future<void> _restoreZipBackup(AppDatabase db, File zipFile) async {
-    // أخذ لقطة أمان قبل الاستبدال
     final now = DateTime.now();
     await _createLocalZipBackup(
       db,
@@ -342,50 +347,81 @@ class ItemsCatalogScreen extends StatelessWidget {
           child: const Icon(Icons.add),
         ),
         body: StreamBuilder<List<Item>>(
-          stream: db.watchItems(),
+          stream: db.watchItems(includeInactive: true),
           builder: (context, snap) {
-            final items = snap.data ?? const [];
-            var totalCost = Decimal.zero;
-            var totalSell = Decimal.zero;
-            var totalStock = Decimal.zero;
-            for (final it in items) {
-              final qty = Decimal.tryParse(it.openingStockDecimal) ?? Decimal.zero;
-              final cost = Decimal.tryParse(it.costDecimal) ?? Decimal.zero;
-              final sell = Decimal.tryParse(it.sellPriceDecimal) ?? Decimal.zero;
-              totalStock += qty;
-              totalCost += qty * cost;
-              totalSell += qty * sell;
-            }
-            return Column(
-              children: [
-                Expanded(
-                  child: items.isEmpty
-                      ? const Center(child: Text('لا توجد أصناف — اضغط (+) لإضافة صنف جديد'))
-                      : ListView.builder(
-                          itemCount: items.length,
-                          itemBuilder: (_, i) {
-                            final it = items[i];
-                            return ListTile(
-                              title: Text(it.name),
-                              subtitle: Text('الوحدة: ${it.unit} • باركود: ${it.barcode}'),
-                              trailing: Text('تكلفة: ${it.costDecimal} | بيع: ${it.sellPriceDecimal}'),
-                            );
-                          },
-                        ),
-                ),
-                Container(
-                  color: const Color(0xFF1565C0),
-                  padding: const EdgeInsets.all(10),
-                  child: Row(
-                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                    children: [
-                      Text('الرصيد س التكلفة: ${totalCost.toStringAsFixed(2)}', style: const TextStyle(color: Colors.white)),
-                      Text('الرصيد س البيع: ${totalSell.toStringAsFixed(2)}', style: const TextStyle(color: Colors.white)),
-                      Text('الرصيد: ${totalStock.toStringAsFixed(2)}', style: const TextStyle(color: Colors.white)),
-                    ],
-                  ),
-                ),
-              ],
+            return StreamBuilder<List<StockMovement>>(
+              stream: db.watchStockMovements(),
+              builder: (context, movSnap) {
+                final items = snap.data ?? const [];
+                final movements = movSnap.data ?? const [];
+
+                var totalCost = Decimal.zero;
+                var totalSell = Decimal.zero;
+                var totalStock = Decimal.zero;
+                final stockByItem = <int, Decimal>{};
+
+                for (final it in items) {
+                  final itemMovs = movements.where((m) => m.itemId == it.id).toList();
+                  var qty = Decimal.zero;
+                  if (itemMovs.isEmpty) {
+                    qty = Decimal.tryParse(it.openingStockDecimal) ?? Decimal.zero;
+                  } else {
+                    for (final m in itemMovs) {
+                      qty += Decimal.tryParse(m.qtyDeltaDecimal) ?? Decimal.zero;
+                    }
+                  }
+                  stockByItem[it.id] = qty;
+                  final cost = Decimal.tryParse(it.costDecimal) ?? Decimal.zero;
+                  final sell = Decimal.tryParse(it.sellPriceDecimal) ?? Decimal.zero;
+                  totalStock += qty;
+                  totalCost += qty * cost;
+                  totalSell += qty * sell;
+                }
+
+                return Column(
+                  children: [
+                    Expanded(
+                      child: items.isEmpty
+                          ? const Center(child: Text('لا توجد أصناف — اضغط (+) لإضافة صنف جديد'))
+                          : ListView.builder(
+                              itemCount: items.length,
+                              itemBuilder: (_, i) {
+                                final it = items[i];
+                                final qty = stockByItem[it.id] ?? Decimal.zero;
+                                return ListTile(
+                                  title: Text(it.name),
+                                  subtitle: Text(
+                                    'الرصيد: ${qty.toStringAsFixed(2)} ${it.unit} • باركود: ${it.barcode}',
+                                  ),
+                                  trailing: Row(
+                                    mainAxisSize: MainAxisSize.min,
+                                    children: [
+                                      Text('تكلفة: ${it.costDecimal} | بيع: ${it.sellPriceDecimal}'),
+                                      IconButton(
+                                        icon: Icon(it.isActive ? Icons.toggle_on : Icons.toggle_off),
+                                        onPressed: () => db.setItemActive(it.id, !it.isActive),
+                                      ),
+                                    ],
+                                  ),
+                                );
+                              },
+                            ),
+                    ),
+                    Container(
+                      color: const Color(0xFF1565C0),
+                      padding: const EdgeInsets.all(10),
+                      child: Row(
+                        mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                        children: [
+                          Text('الرصيد س التكلفة: ${totalCost.toStringAsFixed(2)}', style: const TextStyle(color: Colors.white)),
+                          Text('الرصيد س البيع: ${totalSell.toStringAsFixed(2)}', style: const TextStyle(color: Colors.white)),
+                          Text('الرصيد: ${totalStock.toStringAsFixed(2)}', style: const TextStyle(color: Colors.white)),
+                        ],
+                      ),
+                    ),
+                  ],
+                );
+              },
             );
           },
         ),
@@ -567,38 +603,55 @@ class CapitalReportScreen extends StatelessWidget {
         appBar: AppBar(
           backgroundColor: const Color(0xFF1565C0),
           foregroundColor: Colors.white,
-          title: const Text('تقرير رأس المال'),
+          title: const Text('تقرير رأس المال والمركز المالي'),
         ),
-        body: StreamBuilder<List<Item>>(
-          stream: db.watchItems(),
-          builder: (context, itemSnap) {
-            return StreamBuilder<List<LedgerEntry>>(
-              stream: db.watchAllEntries(),
-              builder: (context, entrySnap) {
-                var stockValue = Decimal.zero;
-                for (final it in (itemSnap.data ?? const [])) {
-                  final q = Decimal.tryParse(it.openingStockDecimal) ?? Decimal.zero;
-                  final c = Decimal.tryParse(it.costDecimal) ?? Decimal.zero;
-                  stockValue += q * c;
-                }
-                var cashBalance = Decimal.zero;
-                for (final e in (entrySnap.data ?? const []).where((x) => x.moduleKey == 'cash_banks')) {
-                  final v = Decimal.tryParse(e.amountDecimal) ?? Decimal.zero;
-                  cashBalance += e.side == 'CREDIT' ? v : -v;
-                }
-                final capital = stockValue + cashBalance;
-                return Padding(
-                  padding: const EdgeInsets.all(16),
-                  child: Column(
-                    children: [
-                      _row('المخزون', stockValue.toStringAsFixed(2)),
-                      _row('رصيد الصناديق', cashBalance.toStringAsFixed(2)),
-                      const Divider(),
-                      _row('رأس المال', capital.toStringAsFixed(2), bold: true),
-                    ],
-                  ),
-                );
-              },
+        body: StreamBuilder<List<LedgerEntry>>(
+          stream: db.watchAllEntries(),
+          builder: (context, entrySnap) {
+            var cashBalance = Decimal.zero;
+            var inventoryBalance = Decimal.zero;
+            var receivables = Decimal.zero;
+            var payables = Decimal.zero;
+            var equity = Decimal.zero;
+
+            for (final e in (entrySnap.data ?? const [])) {
+              final amt = Decimal.tryParse(e.amountDecimal) ?? Decimal.zero;
+              final signed = e.side == 'DEBIT' ? amt : -amt;
+              switch (e.moduleKey) {
+                case 'cash_banks':
+                  cashBalance += signed;
+                  break;
+                case 'inventory':
+                  inventoryBalance += signed;
+                  break;
+                case 'customers':
+                  receivables += signed;
+                  break;
+                case 'suppliers':
+                  payables += -signed; // طبيعة الموردين دائنة
+                  break;
+                case 'equity':
+                  equity += -signed; // طبيعة حقوق الملكية دائنة
+                  break;
+              }
+            }
+
+            final totalAssets = cashBalance + inventoryBalance + receivables;
+            final netEquity = totalAssets - payables;
+
+            return ListView(
+              padding: const EdgeInsets.all(16),
+              children: [
+                _row('الصناديق والبنوك', cashBalance.toStringAsFixed(2)),
+                _row('المخزون (حسب القيود)', inventoryBalance.toStringAsFixed(2)),
+                _row('الذمم المدينة (العملاء)', receivables.toStringAsFixed(2)),
+                const Divider(),
+                _row('إجمالي الأصول', totalAssets.toStringAsFixed(2), bold: true),
+                _row('الذمم الدائنة (الموردون)', payables.toStringAsFixed(2)),
+                _row('حقوق الملكية المسجلة', equity.toStringAsFixed(2)),
+                const Divider(),
+                _row('صافي حقوق الملكية / رأس المال', netEquity.toStringAsFixed(2), bold: true),
+              ],
             );
           },
         ),
@@ -630,17 +683,34 @@ class IncomeStatementScreen extends StatelessWidget {
           stream: db.watchAllEntries(),
           builder: (_, snap) {
             var sales = Decimal.zero;
+            var cogs = Decimal.zero;
             var expenses = Decimal.zero;
+
             for (final e in (snap.data ?? const [])) {
+              if (e.entryType == 'YEAR_CLOSE') continue;
               final v = Decimal.tryParse(e.amountDecimal) ?? Decimal.zero;
-              if (e.moduleKey == 'sales') sales += v;
-              if (e.moduleKey == 'expenses') expenses += v;
+              if (e.moduleKey == 'sales') {
+                sales += e.side == 'CREDIT' ? v : -v;
+              } else if (e.moduleKey == 'cogs') {
+                cogs += e.side == 'DEBIT' ? v : -v;
+              } else if (e.moduleKey == 'expenses') {
+                expenses += e.side == 'DEBIT' ? v : -v;
+              }
             }
-            final net = sales - expenses;
+
+            final grossProfit = sales - cogs;
+            final net = grossProfit - expenses;
+
             return ListView(
               padding: const EdgeInsets.all(16),
               children: [
-                ListTile(title: const Text('المبيعات'), trailing: Text(sales.toStringAsFixed(2))),
+                ListTile(title: const Text('صافي المبيعات'), trailing: Text(sales.toStringAsFixed(2))),
+                ListTile(title: const Text('تكلفة البضاعة المباعة (COGS)'), trailing: Text(cogs.toStringAsFixed(2))),
+                const Divider(),
+                ListTile(
+                  title: const Text('مجمل الربح', style: TextStyle(fontWeight: FontWeight.bold)),
+                  trailing: Text(grossProfit.toStringAsFixed(2), style: const TextStyle(fontWeight: FontWeight.bold)),
+                ),
                 ListTile(title: const Text('إجمالي المصروفات'), trailing: Text(expenses.toStringAsFixed(2))),
                 const Divider(),
                 ListTile(
@@ -653,6 +723,117 @@ class IncomeStatementScreen extends StatelessWidget {
         ),
       ),
     );
+  }
+}
+
+class YearEndClosingScreen extends StatefulWidget {
+  final AppDatabase db;
+  const YearEndClosingScreen({super.key, required this.db});
+
+  @override
+  State<YearEndClosingScreen> createState() => _YearEndClosingScreenState();
+}
+
+class _YearEndClosingScreenState extends State<YearEndClosingScreen> {
+  int _selectedYear = DateTime.now().year - 1;
+  final _notesCtrl = TextEditingController();
+  bool _busy = false;
+
+  @override
+  void dispose() {
+    _notesCtrl.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Directionality(
+      textDirection: TextDirection.rtl,
+      child: Scaffold(
+        appBar: AppBar(
+          backgroundColor: const Color(0xFF1565C0),
+          foregroundColor: Colors.white,
+          title: const Text('إقفال نهاية السنة المالية'),
+        ),
+        body: Padding(
+          padding: const EdgeInsets.all(16),
+          child: Column(
+            children: [
+              Row(
+                children: [
+                  const Expanded(child: Text('السنة المالية المراد إقفالها:')),
+                  DropdownButton<int>(
+                    value: _selectedYear,
+                    items: List.generate(8, (i) => DateTime.now().year - 5 + i)
+                        .map((y) => DropdownMenuItem(value: y, child: Text('$y')))
+                        .toList(),
+                    onChanged: (v) => setState(() => _selectedYear = v ?? _selectedYear),
+                  ),
+                ],
+              ),
+              TextField(
+                controller: _notesCtrl,
+                decoration: const InputDecoration(labelText: 'ملاحظات الإقفال'),
+              ),
+              const SizedBox(height: 12),
+              SizedBox(
+                width: double.infinity,
+                child: ElevatedButton.icon(
+                  onPressed: _busy ? null : _closeYear,
+                  icon: const Icon(Icons.lock),
+                  label: Text(_busy ? 'جاري الإقفال...' : 'تنفيذ قيد إقفال السنة $_selectedYear'),
+                ),
+              ),
+              const Divider(height: 24),
+              const Align(
+                alignment: Alignment.centerRight,
+                child: Text('سجل السنوات المقفلة:', style: TextStyle(fontWeight: FontWeight.bold)),
+              ),
+              Expanded(
+                child: StreamBuilder<List<FiscalClosing>>(
+                  stream: widget.db.watchFiscalClosings(),
+                  builder: (_, snap) {
+                    final list = snap.data ?? const [];
+                    if (list.isEmpty) {
+                      return const Center(child: Text('لم يتم إقفال أي سنة مالية بعد'));
+                    }
+                    return ListView.builder(
+                      itemCount: list.length,
+                      itemBuilder: (_, i) {
+                        final c = list[i];
+                        return ListTile(
+                          leading: const Icon(Icons.verified, color: Colors.green),
+                          title: Text('سنة ${c.fiscalYear} — صافي الدخل: ${c.netIncomeDecimal}'),
+                          subtitle: Text('تاريخ الإقفال: ${c.closedAt.split('T').first}'),
+                        );
+                      },
+                    );
+                  },
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  Future<void> _closeYear() async {
+    setState(() => _busy = true);
+    try {
+      await widget.db.closeFiscalYear(_selectedYear, notes: _notesCtrl.text.trim());
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('تم إقفال السنة المالية $_selectedYear بنجاح')),
+      );
+    } catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('تعذر الإقفال: $e')),
+      );
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
   }
 }
 
@@ -671,7 +852,7 @@ class ChartOfAccountsScreen extends StatelessWidget {
           title: const Text('دليل الحسابات'),
         ),
         body: StreamBuilder<List<Account>>(
-          stream: db.watchAllAccounts(),
+          stream: db.watchAllAccounts(includeInactive: true),
           builder: (_, snap) {
             final accs = snap.data ?? const [];
             if (accs.isEmpty) {
@@ -681,8 +862,10 @@ class ChartOfAccountsScreen extends StatelessWidget {
               itemCount: accs.length,
               itemBuilder: (_, i) => ListTile(
                 title: Text(accs[i].name),
-                subtitle: Text(accs[i].moduleKey),
-                trailing: Text(accs[i].openingBalanceDecimal),
+                subtitle: Text('${accs[i].moduleKey} • ${accs[i].isActive ? 'نشط' : 'معطّل'}'),
+                trailing: Text(
+                  '${accs[i].openingBalanceDecimal} (${accs[i].openingSide == 'CREDIT' ? 'دائن' : 'مدين'})',
+                ),
               ),
             );
           },
